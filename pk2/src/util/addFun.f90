@@ -36,10 +36,10 @@ CONTAINS
 
    
 !=============================================================================================
-   SUBROUTINE readNwrite ( file, lib, dynlib, delf90, onlysub, stat )
+   SUBROUTINE readNwrite ( file, lib, typelib, compilMe, delf90, onlysub, stat )
 !=============================================================================================
-   character(len=*), intent(in    ) :: file, lib
-   logical         , intent(in    ) :: dynlib, delf90, onlysub
+   character(len=*), intent(in    ) :: file, lib, typelib
+   logical         , intent(in    ) :: delf90, onlysub, compilMe
    type     (err_t), intent(   out) :: stat
 !---------------------------------------------------------------------------------------------   
 !  Inputs:
@@ -217,12 +217,12 @@ CONTAINS
    close(uof)
    close(uo, status = 'delete')
    
-   if ( stat == IZERO .and. nfunc > IZERO ) then
-      call compilLib ( dynlib, delf90, stat )
-      if ( stat > IZERO ) then
-         call stat%AddTrace(HERE)
-      else
-         call resume ()
+   call resume ( )
+   
+   if ( compilMe ) then
+      if ( stat == IZERO .and. nfunc > IZERO ) then
+         call compilLib ( typelib, delf90, stat )
+         if ( stat > IZERO ) call stat%AddTrace(HERE)
       end if
    end if
    
@@ -951,9 +951,323 @@ CONTAINS
    
    END SUBROUTINE writeSubroutine 
 
-         
+
 !=============================================================================================
    SUBROUTINE writeModuleHeaderAndModuleEnd ( onlysub, stat )
+!=============================================================================================
+   logical    , intent(in    ) :: onlysub
+   type(err_t), intent(in out) :: stat
+!--------------------------------------------------------------------------------------------- 
+!  Generates the module header, the generic C gateway, and assembles the final file.
+!--------------------------------------------------------------------------------------------- 
+ 
+!- local variables --------------------------------------------------------------------------- 
+   character(len=*), parameter   :: HERE = 'writeModuleHeaderAndModuleEnd'
+   character(LGSTR)              :: line
+   character(len=:), allocatable :: str
+   integer  (Ikind)              :: i, n
+!--------------------------------------------------------------------------------------------- 
+
+   call get_command ( line )
+   
+   write(uof,'(a)')'! '   
+   write(uof,'(a)')'! This file was auto created by addfun from the user file '//fileName
+   write(uof,'(a)')'! with the command:'
+   write(uof,'(a)')'! '   
+   write(uof,'(a)')'!      '//trim(line)
+   write(uof,'(a)')'! '   
+
+   write(uof,'(a)')'MODULE userfunc_m'
+   write(uof,'(3x,a)')'use pk2_m'
+   write(uof,'(3x,a)')'use iso_c_binding' !< Required for c_ptr type casting
+   write(uof, *   )
+   write(uof,'(3x,a)')'implicit none'
+   write(uof, *   )
+   write(uof,'(3x,a)')'!private'
+   write(uof,'(3x,a)')'!public :: userProcList, userProcDriver, s_userProcDriver'
+   write(uof, *   )
+   write(uof, *   )
+   write(uof,'(3x,a)')'interface s_userProcDriver'
+   write(uof,'(3x,a)')'   module procedure usersubr_driver1, usersubr_driver2'
+   write(uof,'(3x,a)')'end interface'
+   write(uof, *   )
+   if ( .not. onlysub ) then
+      write(uof,'(3x,a)')'interface userProcDriver'
+      write(uof,'(3x,a)')'   module procedure userfunc_driver1, userfunc_driver2'
+      write(uof,'(3x,a)')'end interface'
+      write(uof, *   )
+   end if
+
+   i = maxval(nargfun(:,1))
+   write(uof,'(3x,a)')'integer(Ikind), parameter :: maxOptionalOutputs = '//i2a(i)
+     
+   write(uof, *   )
+   write(uof, *   )
+
+   write(uof,'(a)')'CONTAINS'
+   write(uof,*)
+
+   ! -------------------------------------------------------------------------
+   ! CODE GENERATION FOR THE BIND(C) GENERIC GATEWAY
+   ! -------------------------------------------------------------------------
+   write(uof,'("!",93("="))')  
+   write(uof,'(3x,a)')'SUBROUTINE c_usersubr_driver ( mode, fname, ifunc, inputs_ptr, n_in, &'
+   write(uof,'(6x,a)')'firstOut_ptr, optOuts_ptr, nOpt ) bind(C, name="c_usersubr_driver")'
+   write(uof,'("!",93("="))')  
+   write(uof,'(3x,a)')'integer  (c_int      ), value          :: mode'
+   write(uof,'(3x,a)')'character(kind=c_char), intent(in    ) :: fname(*)'
+   write(uof,'(3x,a)')'integer  (c_int      ), value          :: ifunc'
+   write(uof,'(3x,a)')'type     (c_ptr      ), value          :: inputs_ptr'
+   write(uof,'(3x,a)')'integer  (c_int      ), value          :: n_in'
+   write(uof,'(3x,a)')'type     (c_ptr      ), value          :: firstOut_ptr'
+   write(uof,'(3x,a)')'type     (c_ptr      ), value          :: optOuts_ptr'
+   write(uof,'(3x,a)')'integer  (Ikind      ), intent(in out) :: nOpt'
+   write(uof,*)
+   write(uof,'(3x,a)')'type(pk2_t), pointer :: p_inputs(:)'
+   write(uof,'(3x,a)')'type(pk2_t), pointer :: p_firstOut'
+   write(uof,'(3x,a)')'type(pk2_t), pointer :: p_optOuts(:)'
+   write(uof,'(3x,a)')'character(len=100)   :: fortran_fname' 
+   write(uof,'(3x,a)')'integer              :: i'             
+   write(uof,*)
+   write(uof,'(3x,a)')'call c_f_pointer(inputs_ptr, p_inputs, [int(n_in, kind=Ikind)])'
+   write(uof,'(3x,a)')'call c_f_pointer(firstOut_ptr, p_firstOut)'
+   write(uof,'(3x,a)')'call c_f_pointer(optOuts_ptr, p_optOuts, [maxOptionalOutputs])'
+   write(uof,*)
+   write(uof,'(3x,a)')'if ( mode == 1 ) then'
+   write(uof,'(6x,a)')'fortran_fname = ""'
+   write(uof,'(6x,a)')'i = 1'
+   write(uof,'(6x,a)')'do while (fname(i) /= c_null_char .and. i <= 100)'
+   write(uof,'(9x,a)')'fortran_fname(i:i) = fname(i)'
+   write(uof,'(9x,a)')'i = i + 1'
+   write(uof,'(6x,a)')'end do'
+   write(uof,'(6x,a)')'call usersubr_driver1( trim(fortran_fname), p_inputs, p_firstOut, p_optOuts, nOpt )'
+   write(uof,'(3x,a)')'else'
+   write(uof,'(6x,a)')'call usersubr_driver2 ( int(ifunc,kind=Ikind), p_inputs, p_firstOut, p_optOuts, nOpt )'
+   write(uof,'(3x,a)')'end if'
+   write(uof,'(3x,a)')'END SUBROUTINE c_usersubr_driver'
+   write(uof,*)
+     
+   write(uof,*)
+   write(uof,'("!",93("="))')  
+   write(uof,'(3x,a)')'SUBROUTINE userProcList ( nfunc, funcList, nbrOptOutputs )'
+   write(uof,'("!",93("="))')  
+   write(uof,'(3x,a)')'integer(Ikind),                        intent(out) :: nfunc'
+   write(uof,'(3x,a)')'type   (str_t), optional, allocatable, intent(out) :: funcList(:)'
+   write(uof,'(3x,a)')'integer(Ikind), optional, allocatable, intent(out) :: nbrOptOutputs(:)'
+   write(uof,'("!",93("-"))')  
+   write(uof,*)
+   write(uof,'(3x,a)')'nfunc = '//i2a(nfunc)
+   write(uof,'(3x,a)')'if ( present(funcList) ) then'
+   write(uof,'(3x,a)')'   allocate(funcList(nfunc))'
+   do i = 1, nfunc
+      write(uof,'(3x,a)')'   funcList('//i2a(i)//')%str = "'//listfun(i,1)%str//'"'
+   end do
+   write(uof,'(3x,a)')'end if'
+   write(uof,*)
+   write(uof,'(3x,a)')'if ( present(nbrOptOutputs) ) then'
+   write(uof,'(3x,a)')'   allocate(nbrOptOutputs(nfunc))'
+   do i = 1, nfunc
+      write(uof,'(3x,a)')'   nbrOptOutputs('//i2a(i)//') = '//i2a(nargfun(i,1)-1)
+   end do
+   write(uof,'(3x,a)')'end if'
+   write(uof,*)
+   write(uof,'(3x,a)')'END SUBROUTINE userProcList'  
+   write(uof,*)
+   write(uof,*)
+
+   write(uof,'("!",93("="))')  
+   write(uof,'(3x,a)')'SUBROUTINE usersubr_driver1 ( fname, inputs, firstOut, optOuts, nOpt )'
+   write(uof,'("!",93("="))')  
+   write(uof,'(3x,a)')'character(len=*),           intent(in    ) :: fname'
+   write(uof,'(3x,a)')'type     (pk2_t), target,   intent(in    ) :: inputs(:)'
+   write(uof,'(3x,a)')'type     (pk2_t)          , intent(in out) :: firstOut'
+   write(uof,'(3x,a)')'type     (pk2_t), optional, intent(in out) :: optOuts(:)'
+   write(uof,'(3x,a)')'integer  (Ikind), optional, intent(   out) :: nOpt'   
+   write(uof,'("!",93("-"))')  
+   write(uof,*)
+   write(uof,'(a,1x,75("-"))')'!- local variables'          
+   write(uof,'(3x,a)')'character(len=*), parameter :: HERE = "usersubr_driver1"'
+   write(uof,'(3x,a)')'type     (pk2_t)            :: r2(maxOptionalOutputs)'
+   write(uof,'(3x,a)')'integer  (Ikind)            :: i, n'
+   write(uof,'("!",93("-"))')  
+   write(uof,*)
+   write(uof,'(3x,a)')'select case ( fname )'
+      
+   do i = 1, nfunc
+      str = i2a(nargfun(i,2))
+      write(uof,'(3x,a)')'   case ( "'//listfun(i,1)%str//'" )'
+      write(uof,'(3x,a)')'      if ( size(inputs) < '//str//' ) then'
+      write(uof,'(3x,a)')'         call opflag%set ( UERROR, HERE, &'
+      write(uof,'(3x,a)')'              "The function ' // listfun(i,1)%str // ' needs '// &
+                                         str // ' input arguments" // NLT // &'
+      write(uof,'(3x,a)')'              "Signature of this function: '//listfun(i,3)%str//'")'
+      write(uof,'(3x,a)')'         return'
+      write(uof,'(3x,a)')'      end if'
+
+      write(uof,'(3x,a)')'      call s_'//listfun(i,1)%str//listfun(i,2)%str
+      n = nargfun(i,1)-1
+      str = i2a(n)
+   
+      write(uof,*)
+      if ( n > 0 ) then
+         write(uof,'(3x,a)')'      if ( present(optOuts) ) then'
+         write(uof,*)
+         write(uof,'(3x,a)')'         if ( size(optOuts) < 1 ) then'
+         write(uof,'(3x,a)')'            call opflag%set ( UERROR, HERE, msg = & ' 
+         write(uof,'(20x,a)')'"Size of the optional outputs (optOuts array) must be at least 1" )'
+         write(uof,'(3x,a)')'            return'
+         write(uof,'(3x,a)')'         end if'
+         write(uof,*)
+         if ( n == 1 ) then
+            write(uof,'(3x,a)')'         call pk2_movealloc(from=r2(1), to=optOuts(1))'
+            write(uof,'(3x,a)')'         if ( present(nOpt) ) nOpt = 1'
+         else 
+            write(uof,'(3x,a)')'         n = min('//str//',size(optOuts))'
+            write(uof,'(3x,a)')'         do i = 1, n'
+            write(uof,'(3x,a)')'             call pk2_movealloc(from=r2(i), to=optOuts(i))'
+            write(uof,'(3x,a)')'         end do'
+            write(uof,'(3x,a)')'         if ( present(nOpt) ) nOpt = n'
+         end if
+         write(uof,*)
+         write(uof,'(3x,a)')'      else'
+         write(uof,'(3x,a)')'         if ( present(nOpt) ) nOpt = 0'
+         write(uof,'(3x,a)')'      end if'
+      else
+         write(uof,'(3x,a)')'      if ( present(nOpt) ) nOpt = 0'
+      end if
+      write(uof,*)
+   end do
+   write(uof,'(3x,a)')'   case default'
+   str = '"Unknown user function << " // fname // " >>"'
+   write(uof,'(3x,a)')'      call opflag%Set(UERROR,HERE,'//str//')'
+   write(uof,'(3x,a)')'end select'
+   write(uof,*)
+   write(uof,'(3x,a)')'END SUBROUTINE usersubr_driver1'  
+   write(uof,*)
+   write(uof,*)
+
+   write(uof,'("!",93("="))')  
+   write(uof,'(3x,a)')'SUBROUTINE usersubr_driver2 ( ifunc, inputs, firstOut, optOuts, nOpt )'
+   write(uof,'("!",93("="))')  
+   write(uof,'(3x,a)')'integer(Ikind),           intent(in    ) :: ifunc'
+   write(uof,'(3x,a)')'type   (pk2_t), target,   intent(in    ) :: inputs(:)'
+   write(uof,'(3x,a)')'type   (pk2_t),           intent(in out) :: firstOut'
+   write(uof,'(3x,a)')'type   (pk2_t), optional, intent(in out) :: optOuts(:)'
+   write(uof,'(3x,a)')'integer(Ikind), optional, intent(   out) :: nOpt'   
+   write(uof,'("!",93("-"))')  
+   write(uof,*)
+   write(uof,'("!- local variables ",75("-"))')      
+   write(uof,'(3x,a)')'character(len=*), parameter :: HERE = "usersubr_driver2"'
+   write(uof,'(3x,a)')'type     (pk2_t)            :: r2(maxOptionalOutputs)'
+   write(uof,'(3x,a)')'integer  (Ikind)            :: i, n'
+   write(uof,'("!",93("-"))')  
+   write(uof,*)
+   write(uof,'(3x,a)')'select case ( ifunc )'
+   
+   do i = 1, nfunc
+   
+      str = i2a(nargfun(i,2))
+      write(uof,'(3x,a)')'   case ( '//i2a(i)//' )'
+      write(uof,'(3x,a)')'      if ( size(inputs) < '//str//' ) then'
+      write(uof,'(3x,a)')'         call opflag%set ( UERROR, HERE, &'
+      write(uof,'(3x,a)')'              "The function ' // listfun(i,1)%str // ' needs '// &
+                                         str // ' input arguments" // NLT // &'
+      write(uof,'(3x,a)')'              "Signature of this function: '//listfun(i,3)%str//'")'
+      write(uof,'(3x,a)')'         return'
+      write(uof,'(3x,a)')'      end if'
+
+      write(uof,'(3x,a)')'      call s_'//listfun(i,1)%str//listfun(i,2)%str
+      n = nargfun(i,1)-1
+      str = i2a(n)
+
+      write(uof,*)
+      if ( n > 0 ) then
+         write(uof,'(3x,a)')'      if ( present(optOuts) ) then'
+         write(uof,*)
+         write(uof,'(3x,a)')'         if ( size(optOuts) < 1 ) then'
+         write(uof,'(3x,a)')'            call opflag%set ( UERROR, HERE, msg = & ' 
+         write(uof,'(20x,a)')'"Size of the optional outputs (optOuts array) must be at least 1" )'
+         write(uof,'(3x,a)')'            return'
+         write(uof,'(3x,a)')'         end if'
+         write(uof,*)
+         if ( n == 1 ) then
+            write(uof,'(3x,a)')'         call pk2_movealloc(from=r2(1), to=optOuts(1))'
+            write(uof,'(3x,a)')'         if ( present(nOpt) ) nOpt = 1'
+         else 
+            write(uof,'(3x,a)')'         n = min('//str//',size(optOuts))'
+            write(uof,'(3x,a)')'         do i = 1, n'
+            write(uof,'(3x,a)')'             call pk2_movealloc(from=r2(i), to=optOuts(i))'
+            write(uof,'(3x,a)')'         end do'
+            write(uof,'(3x,a)')'         if ( present(nOpt) ) nOpt = n'
+         end if
+         write(uof,*)
+         write(uof,'(3x,a)')'      else'
+         write(uof,'(3x,a)')'         if ( present(nOpt) ) nOpt = 0'
+         write(uof,'(3x,a)')'      end if'
+      else
+         write(uof,'(3x,a)')'      if ( present(nOpt) ) nOpt = 0'
+      end if
+      write(uof,*)      
+   end do
+   write(uof,'(3x,a)')'   case default'
+   str = '"Unknown user function ID ("//util_intToChar(ifunc)//")"'
+   write(uof,'(3x,a)')'      call opflag%Set(UERROR,HERE,'//str//')'
+   write(uof,'(3x,a)')'end select'
+   write(uof,*)
+   write(uof,'(3x,a)')'END SUBROUTINE usersubr_driver2'  
+   write(uof,*)
+   write(uof,*)      
+
+   
+   if ( .not. onlysub ) then
+      write(uof,'("!",93("="))')  
+      write(uof,'(3x,a)')'FUNCTION userfunc_driver1 ( fname, inputs, optOuts, nOpt )' // &
+                      ' result( firstOut )'
+      write(uof,'("!",93("="))')  
+      write(uof,'(3x,a)')'character(len=*),           intent(in    ) :: fname'
+      write(uof,'(3x,a)')'type     (pk2_t), target,   intent(in    ) :: inputs(:)'
+      write(uof,'(3x,a)')'type     (pk2_t), optional, intent(in out) :: optOuts(:)'
+      write(uof,'(3x,a)')'integer  (Ikind), optional, intent(   out) :: nOpt'   
+      write(uof,'(3x,a)')'type     (pk2_t)                           :: firstOut'
+      write(uof,'("!",93("-"))')  
+      write(uof,*)
+      write(uof,'(3x,a)')'call usersubr_driver1 ( fname, inputs, firstOut, optOuts, nOpt )'
+      write(uof,*)
+      write(uof,'(3x,a)')'END FUNCTION userfunc_driver1'
+      write(uof,*)
+      write(uof,*)
+      write(uof,'("!",93("="))')  
+      write(uof,'(3x,a)')'FUNCTION userfunc_driver2 ( ifunc, inputs, optOuts, nOpt )' // &
+                      ' result( firstOut )'
+      write(uof,'("!",93("="))')  
+      write(uof,'(3x,a)')'integer  (Ikind),           intent(in    ) :: ifunc'
+      write(uof,'(3x,a)')'type     (pk2_t), target,   intent(in    ) :: inputs(:)'
+      write(uof,'(3x,a)')'type     (pk2_t), optional, intent(in out) :: optOuts(:)'
+      write(uof,'(3x,a)')'integer  (Ikind), optional, intent(   out) :: nOpt'   
+      write(uof,'(3x,a)')'type     (pk2_t)                           :: firstOut'
+      write(uof,'("!",93("-"))')  
+      write(uof,*)
+      write(uof,'(3x,a)')'call usersubr_driver2 ( ifunc, inputs, firstOut, optOuts, nOpt )'
+      write(uof,*)
+      write(uof,'(3x,a)')'END FUNCTION userfunc_driver2'
+      write(uof,*)
+      write(uof,*)
+   end if
+
+   rewind(uo)
+   
+   do 
+      read(uo,'(a)',end=1) line
+      write(uof,'(a)')trim(line)
+   end do
+   
+1  write(uof,'(a)')'END MODULE userfunc_m'
+
+   END SUBROUTINE writeModuleHeaderAndModuleEnd
+   
+   
+!=============================================================================================
+   SUBROUTINE writeModuleHeaderAndModuleEnd0 ( onlysub, stat )
 !=============================================================================================
    logical    , intent(in    ) :: onlysub
    type(err_t), intent(in out) :: stat
@@ -990,10 +1304,12 @@ CONTAINS
    write(uof,'(3x,a)')'   module procedure usersubr_driver1, usersubr_driver2'
    write(uof,'(3x,a)')'end interface'
    write(uof, *   )
-   write(uof,'(3x,a)')'interface userProcDriver'
-   write(uof,'(3x,a)')'   module procedure userfunc_driver1, userfunc_driver2'
-   write(uof,'(3x,a)')'end interface'
-   write(uof, *   )
+   if ( .not. onlysub ) then
+      write(uof,'(3x,a)')'interface userProcDriver'
+      write(uof,'(3x,a)')'   module procedure userfunc_driver1, userfunc_driver2'
+      write(uof,'(3x,a)')'end interface'
+      write(uof, *   )
+   end if
 
    i = maxval(nargfun(:,1))
    write(uof,'(3x,a)')'integer(Ikind), parameter :: maxOptionalOutputs = '//i2a(i)
@@ -1218,7 +1534,7 @@ CONTAINS
    
 1   write(uof,'(a)')'END MODULE userfunc_m'
 
-   END SUBROUTINE writeModuleHeaderAndModuleEnd
+   END SUBROUTINE writeModuleHeaderAndModuleEnd0
 
 
 !=============================================================================================
@@ -1368,13 +1684,237 @@ CONTAINS
 
    END SUBROUTINE resume
    
-   
+
 !=============================================================================================
-   SUBROUTINE compilLib ( dynlib, delf90, stat )
+   SUBROUTINE compilLib ( typelib, delf90, stat )
 !=============================================================================================
    use, intrinsic :: iso_fortran_env, only : compiler_version
-   logical    , intent(in    ) :: dynlib, delf90
-   type(err_t), intent(in out) :: stat
+   character(len=*), intent(in    ) :: typelib
+   logical         , intent(in    ) :: delf90
+   type     (err_t), intent(in out) :: stat
+!--------------------------------------------------------------------------------------------- 
+!  version 09/26: Re-written with the help of Google AI
+!--------------------------------------------------------------------------------------------- 
+
+!- local variables --------------------------------------------------------------------------- 
+   character(len=*), parameter   :: HERE = 'compilLib'
+   character(len=:), allocatable :: msg, usedCompiler, flags, flagdyn, buf, &
+                                    pk2dir, dirmod, dirlib, dirobj, f90file, objfile, &
+                                    soExtension, macosLookup, libLapackVal
+   character(LGSTR)              :: iomsg
+   integer                       :: uc, err, estat, endf, n
+   logical                       :: isMacos
+!--------------------------------------------------------------------------------------------- 
+
+   f90file = libName //'.f90'
+   objfile = libName //'.o'
+
+   ! Step 1: Retrieving Makefile extensions and flags:
+#ifdef __SO_EXT
+   soExtension = "." // trim(adjustl(__SO_EXT))
+#else
+   soExtension = ".so"
+#endif
+
+#ifdef __LIBLAPACK
+   libLapackVal = trim(adjustl(__LIBLAPACK))
+#else
+   libLapackVal = " -llapack -lblas "
+#endif
+
+   ! macOS Detection for the Crucial dlsym/select Type Flag:
+   isMacos = .false.
+   if ( soExtension == ".dylib" ) isMacos = .true.
+   
+   if ( isMacos ) then
+      macosLookup = " -Wl,-undefined,dynamic_lookup "
+   else
+      macosLookup = ""
+   end if
+
+!
+!- Use the same compiler that was used to compile this program:
+!
+#ifdef __COMP
+   usedCompiler = trim(adjustl(__COMP))
+   n = len(usedCompiler)
+   if ( usedCompiler(1:1) == '/' .and. usedCompiler(n:n) == '/' ) &
+      usedCompiler = usedCompiler(2:n-1)
+#else
+   usedCompiler = util_stringLow(compiler_version())
+#endif
+
+   ! Step 2: Configuring flags based on the compiler: 
+#ifdef __DYNLINK_FLAGS
+   flagdyn = " " // trim(adjustl(__DYNLINK_FLAGS)) // " " // macosLookup
+#else
+   flagdyn = " -shared -fPIC "
+#endif
+
+   if ( index(usedCompiler,'nag') > 0 ) then
+      usedCompiler = 'nagfor'
+      flags = ' -fpp -kind=byte -ieee=full '
+      if ( len_trim(moduledir) > 0 ) flags = flags // '-mdir '//moduledir//' '
+      
+   else if ( index(usedCompiler,'gcc') > 0 .or. index(usedCompiler,'gfortran') > 0) then
+      usedCompiler = 'gfortran'
+      flags = ' -cpp '
+      if ( len_trim(moduledir) > 0 ) flags = flags // '-J '//moduledir//' '
+
+   else if ( index(usedCompiler,'ifort') > 0 ) then
+      usedCompiler = 'ifort'
+      flags = ' -fpp '
+      if ( len_trim(moduledir) > 0 ) flags = flags // '-module '//moduledir//' '
+      
+   else if ( index(usedCompiler,'ifx') > 0 ) then
+      usedCompiler = 'ifx'
+      flags = ' -fpp '
+      if ( len_trim(moduledir) > 0 ) flags = flags // '-module '//moduledir//' '
+
+   else
+      stat = err_t(stat=UERROR, msg="Unknown compiler '"//usedCompiler// &
+                  "'. Please update addfun.f90 with your compiler.", where=here)
+      return   
+   end if
+
+!
+!- Absolute path of the pk2 installation directory:
+!
+#ifdef __DIR
+   pk2dir = trim(adjustl(__DIR))
+   n = len(pk2dir)
+   if ( pk2dir(1:1) == '/' .and. pk2dir(n:n) == '/' ) pk2dir = pk2dir(2:n-1)
+#else
+   stat = err_t(stat=UERROR, msg="pk2 should be compiled with -DDIR flag", where=here)
+   return
+#endif
+
+   dirmod = pk2dir // '/mod/' // usedCompiler
+   dirlib = pk2dir // '/lib/' // usedCompiler
+   dirobj = pk2dir // '/obj/' // usedCompiler
+   
+   ! Use libLapackVal in place of -llapack:
+   flags = flags // ' -c -O3 -I ' // dirmod // ' -L' // dirlib //' -lpk2 ' // libLapackVal
+!
+!- if exists delete the obj libName.o:
+!
+   open(newunit=uc, iostat=err, file=objfile, status='old')
+   if ( err == 0 ) close(uc, status='delete')
+!           
+!- compile libName.f90:
+!            
+   buf = usedCompiler//' '//flags//' '//f90file//" -o "//objfile//" 1> .tmp_comp_report 2>&1"
+
+   estat = 0 ; err = 0
+   call execute_command_line ( trim(buf), exitstat = estat, cmdstat = err, cmdmsg = iomsg )
+   
+   if ( err > 0 ) then
+      msg = "system command ('"//trim(buf)//"') failed with error: "//NLT//trim(iomsg)
+      stat = err_t(stat=IERROR, msg=msg, where=here)
+      return
+   else if ( err < 0 ) then
+      msg = "command execution not supported (needed for compilation of "//f90file
+      stat = err_t(stat=IERROR, msg=msg, where=here)
+      return
+   else
+      if ( estat /= 0 ) then
+         open(newunit = uc,file='.tmp_comp_report')         
+         msg = 'Error during compilation of '//f90file//NLT//'Compilation report:'
+         do       
+            read(uc,'(a)',iostat=endf) buf ; if (endf /= 0) exit 
+            msg = msg // NLT // trim(buf)
+         end do    
+         close(uc,status='delete')
+         msg = msg // NLT // 'End compilation report.'
+         stat = err_t(stat=UERROR, msg=msg, where=here)
+         return
+      end if  
+   end if 
+      
+   open(newunit=uc, iostat=estat, file='.tmp_comp_report')
+   if ( estat == 0 ) close(uc, status='delete')
+   
+   ! Step 3: Final Creation of the Library:
+   if ( typelib == 'dynamic' ) then
+      libName = libName // soExtension
+!
+!-    if exists delete the library libName:
+!
+      open(newunit=uc, iostat=estat, file=libName, status='replace')
+      if ( estat == 0 ) close(uc, status='delete')
+!
+!-    make now the dynamic shared library:
+!         
+      if ( isMacos ) then
+         buf = usedCompiler // flagdyn // objfile // " " // libLapackVal // &
+               " -o "//libName//" 1> .tmp_comp_report 2>&1"
+      else
+         buf = usedCompiler // flagdyn // objfile // " "//dirobj//"/*.o " // libLapackVal // &
+               " -o "//libName//" 1> .tmp_comp_report 2>&1"
+      endif
+      
+      estat = 0 ; err = 0
+      call execute_command_line ( trim(buf), exitstat = estat, cmdstat = err, cmdmsg = iomsg )
+      
+      if ( err > 0 ) then
+         msg = "system command ('"//trim(buf)//"') failed with error: "//NLT//trim(iomsg)
+         stat = err_t(stat=IERROR, msg=msg, where=here)
+         return
+      else if ( err < 0 ) then
+         msg = "command execution not supported (compilation of "//libName
+         stat = err_t(stat=IERROR, msg=msg, where=here)
+         return
+      else
+         if ( estat /= 0 ) then
+            open(newunit=uc,file='.tmp_comp_report')  
+            msg = 'Error while making the '// libName // NLT // 'Compilation report:'
+            do       
+               read(uc,'(a)',iostat=endf) buf ; if (endf /= 0) exit         
+               msg = msg // NLT // trim(buf)
+            end do    
+            close(uc,status='delete')
+            msg = msg // NLT // 'End compilation report.'
+            stat = err_t(stat=UERROR, msg=msg, where=here)
+            return
+         end if              
+      end if
+      
+      open(newunit=uc, iostat=estat, file='.tmp_comp_report')
+      if ( estat == 0 ) close(uc, status='delete')   
+         
+   else
+      libName = libName // '.a'
+      open(newunit=uc, iostat=estat, file=libName)
+      if ( estat == 0 ) close(uc, status='delete')   
+         
+      buf = "/usr/bin/ar cr "//libName//"  " // dirobj // "/*.o " // objfile // &
+            " 1> .tmp_comp_report 2>&1"// " ; "// &
+            "/usr/bin/ranlib "//libName //" 1> .tmp_comp_report 2>&1"
+      estat = 0 ; err = 0
+      call execute_command_line ( trim(buf), exitstat = estat, cmdstat = err, cmdmsg = iomsg )
+      if ( err > 0 ) then
+         stat = err_t(stat=IERROR, msg="ar failed", where=here)
+         return
+      end if
+   end if
+   
+   open(newunit = uc, file = '.tmp_comp_report') ; close(uc, status='delete')
+   open(newunit = uc, file = objfile)            ; close(uc, status='delete')
+   
+   if ( delf90 ) then
+      open(newunit = uc, file = f90file)         ; close(uc, status='delete')
+   end if
+   
+   END SUBROUTINE compilLib
+
+
+!=============================================================================================
+   SUBROUTINE compilLib0 ( typelib, delf90, stat )
+!=============================================================================================
+   use, intrinsic :: iso_fortran_env, only : compiler_version
+   character(len=*), intent(in    ) :: typelib
+   logical         , intent(in    ) :: delf90
+   type     (err_t), intent(in out) :: stat
 !--------------------------------------------------------------------------------------------- 
 !
 !--------------------------------------------------------------------------------------------- 
@@ -1470,6 +2010,7 @@ CONTAINS
    buf = usedCompiler//' '//flags//' '//f90file//" -o "//objfile//" 1> .tmp_comp_report 2>&1"
 
    estat = 0 ; err = 0
+print*,buf
    
    call execute_command_line (trim(buf), exitstat = estat, cmdstat = err, cmdmsg = iomsg)
    
@@ -1500,7 +2041,7 @@ CONTAINS
    open(newunit=uc, iostat=estat, file='.tmp_comp_report')
    if (estat == 0) close(uc, status='delete')
    
-   if ( dynlib ) then
+   if ( typelib == 'dynamic' ) then
       libName = libName // '.so'
 !
 !-    if exists delete the library libName//'.so':
@@ -1512,7 +2053,7 @@ CONTAINS
 !         
       buf = usedCompiler // flagdyn // objfile // " "//dirobj//"/*.o -lblas -llapack "// &
             "-o "//libName//" 1> .tmp_comp_report 2>&1"
-
+print*,buf
       estat = 0 ; err = 0
 
       call execute_command_line (trim(buf), exitstat = estat, cmdstat = err, cmdmsg = iomsg)
@@ -1556,7 +2097,7 @@ CONTAINS
       buf = "/usr/bin/ar cr "//libName//"  " // dirobj // "/*.o " // objfile // &
             " 1> .tmp_comp_report 2>&1"// " ; "// &
             "/usr/bin/ranlib "//libName //" 1> .tmp_comp_report 2>&1"
-
+print*,buf
       estat = 0 ; err = 0
 
       call execute_command_line (trim(buf), exitstat = estat, cmdstat = err, cmdmsg = iomsg)
@@ -1581,15 +2122,15 @@ CONTAINS
       open(newunit = uc, file = f90file)         ; close(uc, status='delete')
    end if
    
-   END SUBROUTINE compilLib
-   
+   END SUBROUTINE compilLib0
+
    
 !=============================================================================================   
-   SUBROUTINE getCommandArg ( stat, fileIn, fileOut, dynamic, delf90, onlysub )
+   SUBROUTINE getCommandArg ( stat, fileIn, fileOut, typelib, compilMe, delf90, onlysub )
 !=============================================================================================   
    type     (err_t),              intent(in out) :: stat
-   character(len=:), allocatable, intent(   out) :: fileIn, fileOut
-   logical         ,              intent(   out) :: dynamic, delf90, onlysub
+   character(len=:), allocatable, intent(   out) :: fileIn, fileOut, typelib
+   logical         ,              intent(   out) :: compilMe, delf90, onlysub
 !---------------------------------------------------------------------------------------------
 
 !---------------------------------------------------------------------------------------------
@@ -1599,13 +2140,13 @@ CONTAINS
 !- local variables: --------------------------------------------------------------------------   
    character(len=*), parameter   :: HERE = 'getCommandArg'
    integer                       :: i, narg
-   character(len=:), allocatable :: opt, typelib
+   character(len=:), allocatable :: opt
    character(LGSTR)              :: msg
    logical                       :: help = .false.
 !---------------------------------------------------------------------------------------------
    
-   fileIn = '' ; fileOut = '' ; moduledir = ''
-   dynamic = .false. ; delf90 = .false. ; onlysub = .false.
+   fileIn = '' ; fileOut = '' ; moduledir = '' ; typelib = ''
+   delf90 = .false. ; onlysub = .false. ; compilMe = .false.
 !
 !- get the command line arguments:
 !      
@@ -1630,13 +2171,18 @@ CONTAINS
             i = i + 1
             call get_command_argument( i, msg )
             typelib = trim(adjustl(msg))
-            if ( typelib == 'dynamic' ) then
-               dynamic = .true.
-            else if ( typelib /= 'static' ) then 
-               stat = err_t( stat=UERROR, where=HERE, &
-                     msg="Valid values with -l option are static (default) and dynamic")
+            if ( index(typelib,'-') == 1 ) then
+               typelib = 'static'
+               i = i - 1
+            else if ( len(typelib) == 0 ) then
+               typelib = 'static'
+            end if
+            if ( typelib /= 'static' .and. typelib /= 'dynamic' ) then 
+               stat = err_t( stat=UERROR, where=HERE, msg=&
+                  "Valid values for -l option are static and dynamic (found: "//typelib//")")
                return
             end if
+            compilMe = .true.
          case ( '-mdir' )
             i = i + 1
             call get_command_argument( i, msg )
@@ -1660,27 +2206,37 @@ CONTAINS
       write(STDOUT,*)
       write(STDOUT,'(a)')'Usage:'
       write(STDOUT,*)
-      write(STDOUT,'(7x,a)')'addfun -i inFile [-o outFile] [-l libtype] [-mdir dirmod] [-d] [-h]'
+      write(STDOUT,'(7x,a)')'addfun -i inFile [-o outFile] [-l libtype] [-mdir dirmod] [-d] [-s] [-h]'
       write(STDOUT,*)
       write(STDOUT,'(2x,a)')'where'
       write(STDOUT,*)
       
       write(STDOUT,'(2x,a,/)') &
          '. -i (required): is used to give the input file name'
+         
       write(STDOUT,'(2x,a,/)') &
          '. -o (optional): is used for the name of the library (default: outFile = $inFile)'
+      
       write(STDOUT,'(2x,a)')  &
-         '. -l (optional): is used to set the library type. Valid values are static and '
+         '. -l (optional): is used for compiling the library. Valid values are static (default)'
       write(STDOUT,'(19x,a)')  &
-         'dynamic. (default: static). The resulting library will be'
-      write(STDOUT,'(19x,a,/)') &
-         '$outFile.a or $outFile.so'
-      write(STDOUT,'(2x,a,/)') &
+         'and dynamic. The resulting library will be $outFile.a or $outFile.so,'
+      write(STDOUT,'(19x,a,/)')  &
+         'respectively. If not used, only the $outFile.f90 will be written'
+      
+      write(STDOUT,'(2x,a)') &
          '. -mdir (optional): for choosing the destination directory of the '
       write(STDOUT,'(19x,a,/)') &
-         'module file userfunc_m.mod'
+         '   module file userfunc_m.mod'
+      
       write(STDOUT,'(2x,a,/)') &
          '. -d (optional): after compilation, delete outFile.f90'
+
+      write(STDOUT,'(2x,a)') &
+         '. -s (optional): write only subroutine versions of user procedures in outFile.f90'
+      write(STDOUT,'(19x,a,/)') &
+         'otherwise, write also function versions'
+         
       write(STDOUT,'(2x,a,/)') &
          '. -h (optional): prints this message'
       
@@ -1736,6 +2292,7 @@ PROGRAM addfun
 !  . -o (optional): is used for the name of the library (default: outputFile = $inputFile).
 !  . -l (optional): is used to set the library type. It can be static or dynamic. 
 !                   The resulting library will be $outputFile.a or $outputFile.so
+!                   No compilation done if -l is not used.
 !  . -s (optional): write only subroutine versions of user procedures
 !  . -h (optional): prints this message.
 !--------------------------------------------------------------------------------------------- 
@@ -1744,21 +2301,25 @@ PROGRAM addfun
    implicit none
 !--------------------------------------------------------------------------------------------- 
    type     (err_t)              :: stat
-   character(len=:), allocatable :: fileIn, fileOut
-   logical                       :: dynamic = .true., delf90 = .false., onlysub = .false.
+   character(len=:), allocatable :: fileIn, fileOut, typelib
+   logical                       :: delf90 = .false., onlysub = .false., compilMe = .false.
    integer                       :: unit
 !--------------------------------------------------------------------------------------------- 
 
    call err_SetHaltingMode ( halting = .false., unit = STDERR, DisplayWarning = .false. )  
 
-   call getCommandArg ( stat, fileIn, fileOut, dynamic, delf90, onlysub )
+   call getCommandArg ( stat, fileIn, fileOut, typelib, compilMe, delf90, onlysub )
 
-   call readNwrite (file=fileIn, lib=fileOut, dynlib=dynamic, delf90=delf90, &
-                    onlysub=onlysub, stat=stat)
+   if ( stat > 0 ) then
+      nfunc = -1
+      call stat%display()
+   else
+      call readNwrite (file=fileIn, lib=fileOut, typelib=typelib, compilMe=compilMe, &
+                       delf90=delf90, onlysub=onlysub, stat=stat)
+      if ( stat > 0 ) nfunc = -1
+   end if
 
-   if ( stat > 0 ) nfunc = -1
-
-   open(newunit = unit, file = 'addfun'//'.out', status = 'replace')
+   open(newunit = unit, file = 'addfun.out', status = 'replace')
    write(unit,*) nfunc
    close (unit)
 
