@@ -1,6 +1,6 @@
 ##############################################################################
 #                        Makefile for the pk2 library
-#                 (09/2026: modified/adapted by Google AI)
+#                 (09/2026: modified/adapted by Gemini AI)
 #-----------------------------------------------------------------------------
 
 define colorRed
@@ -17,7 +17,7 @@ endef
 ifeq ($(comp),)
 help:
 	@echo "Usage: make comp=<compiler> [opt=\"options\"] [kind=\"choices\"] [clean|cleanall]"
-	@echo "Compilateurs supportés : gfortran, ifx, flang, nagfor"
+	@echo "Supported compilers: gfortran, ifx, flang, nagfor"
 endif
 
 ##############################################################################
@@ -50,7 +50,7 @@ DYNLINK_FLAGS = -shared
 
 ifeq ($(UNAME_S),Darwin)
    ifeq ($(comp),ifx)
-      $(error Le compilateur Intel 'ifx' n'est pas disponible sur macOS ARM (Apple Silicon))
+      $(error Intel 'ifx' not available on macOS ARM (Apple Silicon))
    endif
 
    SDK_PATH    := $(shell xcrun --show-sdk-path)
@@ -68,7 +68,6 @@ ifeq ($(UNAME_S),Darwin)
      DYNLINK_FLAGS = -Wl,-dynamic -Wl,-dylib -Wl,-install_name,@rpath/libpk2_d.dylib
    else ifneq ($(filter $(comp),$(NAG)),)
      # Syntax required by NAG nagfor driver (-Wl= passes comma-separated flags directly)
-     DYNLINK_FLAGS = -Wl=-dynamiclib,-install_name,@rpath/libpk2_d.dylib
      DYNLINK_FLAGS = -Wl,-dynamiclib -Wl,-install_name -Wl,@rpath/libpk2_d.dylib
    else
      # Standard syntax for gfortran and others
@@ -77,14 +76,15 @@ ifeq ($(UNAME_S),Darwin)
 
 endif
 
-# Arborescence des dossiers
+# Directories where the library, the objects and the module files will be placed:
 pk2dir = ..
 dirlib = $(pk2dir)/lib/$(comp)
 dirmod = $(pk2dir)/mod/$(comp)
 dirobj = $(pk2dir)/obj/$(comp)
 dirbin = $(pk2dir)/bin/$(comp)
+dirinc = include
 
-# Création automatique des dossiers de destination
+# Create these directories if not present:
 $(shell mkdir -p $(dirlib) $(dirmod) $(dirobj) $(dirbin) $(dirobj)/user)
 
 abspk2dir := $(abspath $(pk2dir))
@@ -144,8 +144,8 @@ else ifneq ($(filter $(comp),$(FLANG)),)
    flagdynlib = -PIC -Wl,-shared
 endif
 
-# Nettoyage et sécurisation absolue des macros textuelles pour gfortran / cpp
-# Les triples protections empêchent le compilateur d'éclater les chaînes en morceaux s'il y a des espaces
+# Add the include directory:
+flags += -I $(dirinc)
 flags += -D__CDATE='"/$(shell date)/"' -D__DIR='"/$(abspk2dir)/"' -D__COMP='"/$(comp)/"'
 
 # CORRECTIF LINUX : 
@@ -175,15 +175,16 @@ libpk2dyn = libpk2_d.$(SO_EXT)
 # Compilation Rules
 #-------------------------------------------------------------------------------
 
-# Règle principale (Construction de la bibliothèque statique)
+# Règle principale
 libpk2: $(obj) $(obju)
 # Static version:
 	$(arch) $(archflag) $(dirlib)/$(libpk2) $(obj) $(obju)
 	$(ranlib) $(dirlib)/$(libpk2)
-# Shared/Dynamic version (Now active!):
+# Shared/Dynamic version:
 	$(comp) $(flags) $(DYNLINK_FLAGS) $(obj) $(obju) $(SYS_LDFLAGS) $(liblapack) -o $(dirlib)/$(libpk2dyn)
 # Utility binary:
-	$(comp) $(flags) -I $(dirmod) util/addFun.f90 -L$(dirlib) -lpk2 $(SYS_LDFLAGS) $(liblapack) -o $(dirbin)/addFun
+	$(comp) $(flags) -I $(dirmod) util/addFun.f90 -L$(dirlib) -lpk2 $(SYS_LDFLAGS) $(liblapack) -o $(dirbin)/addFun \
+	-D__SO_EXT='"$(SO_EXT)"' -D__LIBLAPACK='"$(liblapack)"' -D__DYNLINK_FLAGS='"$(DYNLINK_FLAGS)"' 
 	@echo ""
 	$(call colorBlue, "*****************************************")
 	$(call colorBlue, "***   Successful compilation of pk2   ***")
@@ -230,12 +231,18 @@ $(dirobj)/user/userfunc.o: $(dirobj)/pk2.o
 $(dirobj)/pk2Interpreter.o: $(dirobj)/kindParameters.o $(dirobj)/str.o $(dirobj)/pk2Constants.o $(dirobj)/err.o $(dirobj)/LapackInterface.o $(dirobj)/util_Strings.o $(dirobj)/util_Other.o $(dirobj)/util.o $(dirobj)/bk2.o $(dirobj)/pk2.o $(dirobj)/pk2f.o $(dirobj)/user/userfunc.o
 $(dirobj)/pk2mod.o: $(dirobj)/kindParameters.o $(dirobj)/str.o $(dirobj)/ansiColor.o $(dirobj)/pk2Constants.o $(dirobj)/err.o $(dirobj)/LapackInterface.o $(dirobj)/util_Strings.o $(dirobj)/util_Other.o $(dirobj)/util.o $(dirobj)/signalHandler.o $(dirobj)/bk2.o $(dirobj)/pk2.o $(dirobj)/pk2f.o $(dirobj)/pk2obj.o $(dirobj)/pk2Interpreter.o
 
+
+################################################################################
+# Automatic Header (.inc) Dependencies Detection
+#-------------------------------------------------------------------------------
+-include $(dirobj)/inc_deps.mk
+$(shell grep -Hn '^[[:space:]]*\#include' *.f90 third_party/*.f90 2>/dev/null | \
+        sed -E 's|^([^/]+/)?([^:]+)\.f90:.*["<]([^">]+)[">].*|$(dirobj)/\2.o: \3|' > $(dirobj)/inc_deps.mk)
+
 ##############################################################################
 # Cleaning
-#-----------------------------------------------------------------------------
+
 clean:
 	/bin/rm -f $(dirobj)/*.o $(dirobj)/user/*.o
-
 cleanall:
-	/bin/rm -f $(dirobj)/*.o $(dirobj)/user/*.o $(dirmod)/*.mod $(dirlib)/*.a $(dirlib)/*.so $(dirbin)/addFun
-
+	/bin/rm -f $(dirobj)/*.o $(dirobj)/user/*.o $(dirmod)/*.mod $(dirlib)/*.a $(dirlib)/*.$(SO_EXT) $(dirbin)/addFun
