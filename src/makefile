@@ -243,6 +243,13 @@ $(dirobj)/Calmat.o: Calmat.f90 $(dirobj)/CalmatGlobal.o $(dirobj)/CalmatVersion.
 $(dirobj)/main.o: main.f90 $(dirobj)/Calmat.o $(libpk2)
 
 ################################################################################
+# Automatic Header (.inc) Dependencies Detection
+#-------------------------------------------------------------------------------
+-include $(dirobj)/inc_deps.mk
+$(shell grep -Hn '^[[:space:]]*\#include' *.f90 2>/dev/null | \
+        sed -E 's|^([^/]+/)?([^:]+)\.f90:.*["<]([^">]+)[">].*|$(dirobj)/\2.o: \3|' > $(dirobj)/inc_deps.mk)
+
+################################################################################
 # Workspace Housekeeping
 #-------------------------------------------------------------------------------
 clean:
