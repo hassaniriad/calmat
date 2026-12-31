@@ -1013,7 +1013,7 @@ CONTAINS
       i_ = i  ; j_ = j   
    else if ( .not. present(i) .and. .not. present(j) ) then
       i_ = 1  ; j_ = 1
-   else 
+   else if ( present(stat) ) then
       call stat%set ( stat=UERROR, where=HERE, msg='Two indices expected' )
       return
    end if
@@ -1168,7 +1168,7 @@ CONTAINS
       i_ = i  ; j_ = j   
    else if ( .not. present(i) .and. .not. present(j) ) then
       i_ = 1  ; j_ = 1
-   else 
+   else if ( present(stat) ) then
       call stat%set ( stat=UERROR, where=HERE, msg='Two indices expected' )
       return
    end if
@@ -1299,7 +1299,7 @@ CONTAINS
       i_ = i  ; j_ = j   
    else if ( .not. present(i) .and. .not. present(j) ) then
       i_ = 1  ; j_ = 1
-   else 
+   else if ( present(stat) ) then
       call stat%set ( stat=UERROR, where=HERE, msg='Two indices expected' )
       return
    end if
@@ -1429,7 +1429,7 @@ CONTAINS
       i_ = i  ; j_ = j   
    else if ( .not. present(i) .and. .not. present(j) ) then
       i_ = 1  ; j_ = 1
-   else 
+   else if ( present(stat) ) then
       call stat%set ( stat=UERROR, where=HERE, msg='Two indices expected' )
       return
    end if
@@ -1559,7 +1559,7 @@ CONTAINS
       i_ = i  ; j_ = j   
    else if ( .not. present(i) .and. .not. present(j) ) then
       i_ = 1  ; j_ = 1
-   else 
+   else if ( present(stat) ) then
       call stat%set ( stat=UERROR, where=HERE, msg='Two indices expected' )
       return
    end if
