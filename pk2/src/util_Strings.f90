@@ -136,6 +136,9 @@ MODULE util_Strings_m
 !  .  util_getLhsNRhs (subroutine)
 !        Extracts from a string the parts located on either side of a given symbol
 
+!  .  util_isATeleTypeWriter (function)
+!        Returns .true. if the given logical unit corresponds to a tty
+
    interface util_intToChar
       module procedure util_int32ToChar, util_int64ToChar
    end interface util_intToChar
@@ -2422,6 +2425,82 @@ CONTAINS
 
    END FUNCTION util_RemoveSpaces2_old
    
+
+!=============================================================================================
+   FUNCTION util_num2str ( number, ndecimals, stat ) result ( res )
+!=============================================================================================
+   class    (  *  ),           intent(in    ) :: number
+   integer  (Ikind), optional, intent(in    ) :: ndecimals    
+   type     (err_t), optional, intent(in out) :: stat        
+   character(len=:), allocatable              :: res
+!---------------------------------------------------------------------------------------------
+!  Convert "number" to its character string representation. 
+!  If "number" is a real or a complex and if "ndecimals" is present and > 0, then 
+!  trailing zeros are removed and decimals beyond the ndecimals+1 st decimal are ignored.
+!---------------------------------------------------------------------------------------------
+
+!- local variables: --------------------------------------------------------------------------
+   character(len=*    ), parameter :: HERE = 'util_num2str'
+   character(len=LGSTR)            :: s, t
+   logical                         :: compact, complx
+   type     (err_t    )            :: flag
+!---------------------------------------------------------------------------------------------
+
+   compact = .false. ; complx = .false.
+   
+   if ( present(ndecimals) ) then
+      if ( ndecimals > 0 )  compact = .true.
+   end if
+
+   select type ( number )
+      type is ( logical )
+         write(s,'(g0)') number ; res = trim(s) ; return
+      type is ( character(*) )
+         write(s,'(g0)') number ; res = trim(s) ; return
+      type is ( integer(i32) )
+         write(s,'(i0)') number ; res = trim(s) ; return
+      type is ( integer(i64) )
+         write(s,'(i0)') number ; res = trim(s) ; return
+      type is ( real(rSP) )
+         write(s,'(g0)') number 
+      type is ( real(rDP) )
+         write(s,'(g0)') number
+      type is ( real(rQP) )
+         write(s,'(g0)') number 
+      type is ( complex(rSP) )
+         complx = .true.
+         write(s,'(g0)') real (number) ;  write(t,'(g0)') aimag(number)
+      type is ( complex(rDP) )
+         complx = .true.
+         write(s,'(g0)') real (number) ;  write(t,'(g0)') aimag(number)
+      type is ( complex(rQP) )
+         complx = .true.
+         write(s,'(g0)') real (number) ;  write(t,'(g0)') aimag(number)
+      class default
+         print*,'error'
+   end select
+
+   if ( compact ) then
+      s = util_RemoveZeros ( s, flag, ndecimals )
+      if ( present(stat) ) then
+         stat = flag ; error_TraceNreturn(stat, HERE) 
+      end if
+   end if 
+
+   if ( complx ) then
+      if ( compact ) then
+         t = util_RemoveZeros ( trim(t),  flag, ndecimals )
+         if ( present(stat) ) then
+            stat = flag ; error_TraceNreturn(stat, HERE) 
+         end if
+      end if 
+      res = "(" // trim(s) //", "//trim(t)//")"
+   else
+      res = trim(s)
+   end if
+      
+   END FUNCTION util_num2str
+   
    
 !=============================================================================================
    FUNCTION util_RemoveZeros ( strnum, stat, ndecimals ) result ( res )
@@ -2439,7 +2518,7 @@ CONTAINS
 !  - if "strnum" is '123.000' the result is '123'
 !  - if "strnum" is '.0000' the resutlt is '0'
 !
-!  If "ndecimals" is present and > 0, decimals beyond the ndecimals+1 th decimal are ignored. 
+!  If "ndecimals" is present and > 0, decimals beyond the ndecimals+1 st decimal are ignored. 
 !
 !  Example: if "strnum" is '123.450006700D-089' and ndecimals is 2, then res = '123.45e-89'  
 !----------------------------------------------------------------------------------------- R.H.
